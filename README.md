@@ -218,6 +218,56 @@ Pass `serverUrl: 'http://localhost:8080'` to `MeshAuth` options to use it.
 
 ---
 
+## Channel Data Management & Access Audit Pipeline Trace Engine
+
+### What it does
+
+`ChannelDataPipelineTraceEngine` provides end-to-end data processing telemetry, stage-by-stage error isolation, and automated support triage for channel data ingestion pipelines:
+
+1. **Multi-Stage Processing Telemetry**: Traces submissions through 4 distinct stages:
+   - `RECEIPT`: Verifies partner authentication tokens, submission schedule windows, and non-empty file payloads.
+   - `PARSING`: Parses CSV and JSON structures, validating delimiter formatting and column schemas.
+   - `MATCHING`: Validates entity identifiers against registered master catalog reference data.
+   - `LOADING`: Persists validated records into the datastore with audit timestamps and batch IDs.
+2. **Automated Root Cause Analysis (RCA)**: Pinpoints exact failure stages, line numbers, and invalid keys, generating plain-language customer and partner explanations.
+3. **Automated Support Triage**: Classifies ingestion reports into actionable support operations (`CLOSE_TICKET_AUTO`, `REQUEST_CREDENTIAL_VERIFICATION`, `REQUEST_SCHEMA_CORRECTION`, `INITIATE_CATALOG_SYNC`) with priority ratings (P1 to P4).
+
+### Runnable Example
+
+```typescript
+import { ChannelDataPipelineTraceEngine, PipelineStage } from 'meshauth';
+
+const engine = new ChannelDataPipelineTraceEngine();
+
+// 1. Register partner credentials and reference catalog
+engine.registerPartner('partner-northeast', 'auth-key-secret-123', { startHour: 8, endHour: 18 });
+engine.registerCatalogEntity('SKU-4001', { name: 'High-Torque Actuator', category: 'Hardware' });
+
+// 2. Ingest and trace raw data submission
+const report = await engine.processBatch({
+  batchId: 'batch-20261128-01',
+  partnerId: 'partner-northeast',
+  authToken: 'auth-key-secret-123',
+  fileName: 'channel_pos_sales.csv',
+  format: 'csv',
+  content: 'sku,quantity,price\nSKU-4001,10,450.00\nSKU-UNKNOWN,5,200.00'
+});
+
+console.log(`Ingested: ${report.successfulRecords}/${report.totalRecords} (Severity: ${report.triageSeverity})`);
+console.log(`Customer Explanation: ${report.customerExplanation}`);
+
+// 3. Triage for customer support
+const ticket = engine.triageIssue(report);
+console.log(`Action: ${ticket.action}, Priority: ${ticket.priority}`);
+```
+
+### Limits
+
+- Parsing evaluates standard delimited text (CSV) and JSON arrays; custom multi-line fixed-width EDI formats require preprocessing adapters.
+- Reference catalog matching operates in-memory; enterprise catalogs with tens of millions of records should be linked to external SQL/NoSQL datastores.
+
+---
+
 ## 📄 License
 
 **Dual-licensed — choose either:**

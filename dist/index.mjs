@@ -397,8 +397,305 @@ var EventEmitter = class {
     }
   }
 };
+
+// src/data-pipeline-tracer.ts
+var PipelineStage = /* @__PURE__ */ ((PipelineStage2) => {
+  PipelineStage2["RECEIPT"] = "RECEIPT";
+  PipelineStage2["PARSING"] = "PARSING";
+  PipelineStage2["MATCHING"] = "MATCHING";
+  PipelineStage2["LOADING"] = "LOADING";
+  return PipelineStage2;
+})(PipelineStage || {});
+var TriageSeverity = /* @__PURE__ */ ((TriageSeverity2) => {
+  TriageSeverity2["CRITICAL"] = "CRITICAL";
+  TriageSeverity2["HIGH"] = "HIGH";
+  TriageSeverity2["MEDIUM"] = "MEDIUM";
+  TriageSeverity2["LOW"] = "LOW";
+  return TriageSeverity2;
+})(TriageSeverity || {});
+var ChannelDataPipelineTraceEngine = class {
+  partners = /* @__PURE__ */ new Map();
+  catalog = /* @__PURE__ */ new Map();
+  loadedDatabase = /* @__PURE__ */ new Map();
+  /**
+   * Register a partner with authorization credentials and optional submission schedule window.
+   */
+  registerPartner(partnerId, secretToken, allowedScheduleWindows) {
+    if (!partnerId || !partnerId.trim()) {
+      throw new TypeError("ChannelDataPipelineTraceEngine: partnerId must be a non-empty string");
+    }
+    if (!secretToken || !secretToken.trim()) {
+      throw new TypeError("ChannelDataPipelineTraceEngine: secretToken must be a non-empty string");
+    }
+    if (allowedScheduleWindows) {
+      const { startHour, endHour } = allowedScheduleWindows;
+      if (typeof startHour !== "number" || typeof endHour !== "number" || startHour < 0 || startHour > 24 || endHour < 0 || endHour > 24 || startHour > endHour) {
+        throw new RangeError(
+          `Invalid schedule window [${startHour}, ${endHour}]: hours must be between 0 and 24 with start <= end`
+        );
+      }
+    }
+    this.partners.set(partnerId, { partnerId, secretToken, allowedScheduleWindows });
+  }
+  /**
+   * Register reference catalog entity for master data matching (e.g., account ID, product SKU, partner code).
+   */
+  registerCatalogEntity(entityKey, metadata) {
+    if (!entityKey || !entityKey.trim()) {
+      throw new TypeError("ChannelDataPipelineTraceEngine: entityKey must be a non-empty string");
+    }
+    this.catalog.set(entityKey, metadata || {});
+  }
+  /**
+   * Trace an incoming data submission across receipt, parsing, matching, and database loading.
+   */
+  async processBatch(submission) {
+    if (!submission || typeof submission !== "object") {
+      throw new TypeError("ChannelDataPipelineTraceEngine: submission must be an object");
+    }
+    if (!submission.batchId || !submission.batchId.trim()) {
+      throw new TypeError("ChannelDataPipelineTraceEngine: batchId must be a non-empty string");
+    }
+    if (!submission.partnerId || !submission.partnerId.trim()) {
+      throw new TypeError("ChannelDataPipelineTraceEngine: partnerId must be a non-empty string");
+    }
+    if (!submission.fileName || !submission.fileName.trim()) {
+      throw new TypeError("ChannelDataPipelineTraceEngine: fileName must be a non-empty string");
+    }
+    if (!["csv", "json"].includes(submission.format)) {
+      throw new TypeError(`ChannelDataPipelineTraceEngine: Unsupported format '${submission.format}', must be 'csv' or 'json'`);
+    }
+    const stageBreakdown = {
+      ["RECEIPT" /* RECEIPT */]: { processed: 0, errors: 0 },
+      ["PARSING" /* PARSING */]: { processed: 0, errors: 0 },
+      ["MATCHING" /* MATCHING */]: { processed: 0, errors: 0 },
+      ["LOADING" /* LOADING */]: { processed: 0, errors: 0 }
+    };
+    const traces = [];
+    stageBreakdown["RECEIPT" /* RECEIPT */].processed = 1;
+    const partner = this.partners.get(submission.partnerId);
+    if (!partner || partner.secretToken !== submission.authToken) {
+      stageBreakdown["RECEIPT" /* RECEIPT */].errors = 1;
+      return {
+        batchId: submission.batchId,
+        partnerId: submission.partnerId,
+        fileName: submission.fileName,
+        totalRecords: 0,
+        successfulRecords: 0,
+        failedRecords: 0,
+        stageBreakdown,
+        triageSeverity: "CRITICAL" /* CRITICAL */,
+        customerExplanation: `Receipt failed: Authentication token invalid or unrecognized partner ID '${submission.partnerId}'. Please verify API credentials.`,
+        traces
+      };
+    }
+    if (partner.allowedScheduleWindows) {
+      const submissionTime = new Date(submission.submittedAt || Date.now());
+      const currentHour = submissionTime.getUTCHours();
+      const { startHour, endHour } = partner.allowedScheduleWindows;
+      if (currentHour < startHour || currentHour > endHour) {
+        stageBreakdown["RECEIPT" /* RECEIPT */].errors = 1;
+        return {
+          batchId: submission.batchId,
+          partnerId: submission.partnerId,
+          fileName: submission.fileName,
+          totalRecords: 0,
+          successfulRecords: 0,
+          failedRecords: 0,
+          stageBreakdown,
+          triageSeverity: "HIGH" /* HIGH */,
+          customerExplanation: `Receipt failed: Submission received at ${currentHour}:00 UTC, which is outside the agreed delivery window (${startHour}:00 - ${endHour}:00 UTC).`,
+          traces
+        };
+      }
+    }
+    if (submission.content === void 0 || submission.content === null || !submission.content.trim()) {
+      stageBreakdown["RECEIPT" /* RECEIPT */].errors = 1;
+      return {
+        batchId: submission.batchId,
+        partnerId: submission.partnerId,
+        fileName: submission.fileName,
+        totalRecords: 0,
+        successfulRecords: 0,
+        failedRecords: 0,
+        stageBreakdown,
+        triageSeverity: "HIGH" /* HIGH */,
+        customerExplanation: `Receipt failed: Submitted file '${submission.fileName}' is empty or contains only whitespace.`,
+        traces
+      };
+    }
+    let rawItems = [];
+    try {
+      if (submission.format === "json") {
+        const parsedJson = JSON.parse(submission.content);
+        rawItems = Array.isArray(parsedJson) ? parsedJson : [parsedJson];
+      } else {
+        const lines = submission.content.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+        if (lines.length <= 1) {
+          rawItems = [];
+        } else {
+          const headers = lines[0].split(",").map((h) => h.trim());
+          for (let i = 1; i < lines.length; i++) {
+            const cols = lines[i].split(",").map((c) => c.trim());
+            if (cols.length !== headers.length) {
+              traces.push({
+                recordIndex: i - 1,
+                raw: lines[i],
+                status: "FAILED",
+                failedStage: "PARSING" /* PARSING */,
+                failureReason: `Malformed CSV row: Expected ${headers.length} columns, found ${cols.length}`
+              });
+              stageBreakdown["PARSING" /* PARSING */].errors++;
+              continue;
+            }
+            const item = {};
+            headers.forEach((h, idx) => {
+              item[h] = cols[idx];
+            });
+            rawItems.push(item);
+          }
+        }
+      }
+    } catch (parseErr) {
+      stageBreakdown["PARSING" /* PARSING */].errors = 1;
+      return {
+        batchId: submission.batchId,
+        partnerId: submission.partnerId,
+        fileName: submission.fileName,
+        totalRecords: 0,
+        successfulRecords: 0,
+        failedRecords: 0,
+        stageBreakdown,
+        triageSeverity: "CRITICAL" /* CRITICAL */,
+        customerExplanation: `Parsing failed: Unable to parse file '${submission.fileName}' as ${submission.format.toUpperCase()} (${parseErr?.message || String(parseErr)}). Please review file formatting.`,
+        traces
+      };
+    }
+    const totalRecords = rawItems.length + traces.length;
+    stageBreakdown["PARSING" /* PARSING */].processed += totalRecords;
+    const successfullyLoaded = [];
+    for (let idx = 0; idx < rawItems.length; idx++) {
+      const item = rawItems[idx];
+      const recordIdx = idx + traces.filter((t) => t.failedStage === "PARSING" /* PARSING */).length;
+      const entityKey = item.entityId || item.id || item.sku || item.partnerCode || item.key;
+      stageBreakdown["MATCHING" /* MATCHING */].processed++;
+      if (!entityKey) {
+        stageBreakdown["MATCHING" /* MATCHING */].errors++;
+        traces.push({
+          recordIndex: recordIdx,
+          raw: item,
+          parsed: item,
+          status: "FAILED",
+          failedStage: "MATCHING" /* MATCHING */,
+          failureReason: "Missing identifier attribute ('entityId', 'id', 'sku', or 'partnerCode') for catalog matching"
+        });
+        continue;
+      }
+      const matchedMetadata = this.catalog.get(entityKey);
+      if (!matchedMetadata) {
+        stageBreakdown["MATCHING" /* MATCHING */].errors++;
+        traces.push({
+          recordIndex: recordIdx,
+          entityKey,
+          raw: item,
+          parsed: item,
+          status: "FAILED",
+          failedStage: "MATCHING" /* MATCHING */,
+          failureReason: `Unmatched entity: Identifier '${entityKey}' does not exist in master catalog reference`
+        });
+        continue;
+      }
+      stageBreakdown["LOADING" /* LOADING */].processed++;
+      const loadedRecord = {
+        ...item,
+        _matched: matchedMetadata,
+        _loadedAt: Date.now(),
+        _batchId: submission.batchId
+      };
+      successfullyLoaded.push(loadedRecord);
+      traces.push({
+        recordIndex: recordIdx,
+        entityKey,
+        raw: item,
+        parsed: item,
+        matchedEntity: matchedMetadata,
+        status: "SUCCESS"
+      });
+    }
+    if (successfullyLoaded.length > 0) {
+      const currentList = this.loadedDatabase.get(submission.partnerId) || [];
+      this.loadedDatabase.set(submission.partnerId, currentList.concat(successfullyLoaded));
+    }
+    const successfulRecords = successfullyLoaded.length;
+    const failedRecords = traces.filter((t) => t.status === "FAILED").length;
+    let triageSeverity = "LOW" /* LOW */;
+    let customerExplanation = `Batch '${submission.batchId}' processed successfully: ${successfulRecords} of ${totalRecords} records loaded into database.`;
+    if (failedRecords > 0) {
+      if (successfulRecords === 0 && totalRecords > 0) {
+        triageSeverity = "CRITICAL" /* CRITICAL */;
+        const topReason = traces.find((t) => t.status === "FAILED")?.failureReason;
+        customerExplanation = `Complete batch failure on '${submission.fileName}': 0 of ${totalRecords} records loaded. Root cause: ${topReason}.`;
+      } else {
+        const failRate = failedRecords / totalRecords;
+        triageSeverity = failRate > 0.3 ? "HIGH" /* HIGH */ : "MEDIUM" /* MEDIUM */;
+        const parsingErrors = stageBreakdown["PARSING" /* PARSING */].errors;
+        const matchingErrors = stageBreakdown["MATCHING" /* MATCHING */].errors;
+        customerExplanation = `Partial ingestion on '${submission.fileName}': ${successfulRecords} records loaded, ${failedRecords} records quarantined (${parsingErrors} parsing format issues, ${matchingErrors} unmatched catalog references).`;
+      }
+    }
+    return {
+      batchId: submission.batchId,
+      partnerId: submission.partnerId,
+      fileName: submission.fileName,
+      totalRecords,
+      successfulRecords,
+      failedRecords,
+      stageBreakdown,
+      triageSeverity,
+      customerExplanation,
+      traces
+    };
+  }
+  /**
+   * Triage an ingestion report into structured support ticket classifications and partner responses.
+   */
+  triageIssue(report) {
+    if (!report || typeof report !== "object") {
+      throw new TypeError("ChannelDataPipelineTraceEngine: report must be an object");
+    }
+    if (report.failedRecords === 0) {
+      return {
+        action: "CLOSE_TICKET_AUTO",
+        priority: "P4",
+        customerNotice: `File '${report.fileName}' was loaded without errors (${report.successfulRecords} records processed).`
+      };
+    }
+    if (report.stageBreakdown["RECEIPT" /* RECEIPT */].errors > 0) {
+      return {
+        action: "REQUEST_CREDENTIAL_VERIFICATION",
+        priority: "P1",
+        customerNotice: report.customerExplanation
+      };
+    }
+    if (report.stageBreakdown["PARSING" /* PARSING */].errors > 0) {
+      return {
+        action: "REQUEST_SCHEMA_CORRECTION",
+        priority: "P2",
+        customerNotice: `File structure issue in '${report.fileName}': Several rows deviate from expected column formats. Please export using comma delimiter with matching column headers.`
+      };
+    }
+    return {
+      action: "INITIATE_CATALOG_SYNC",
+      priority: report.triageSeverity === "CRITICAL" /* CRITICAL */ ? "P1" : "P3",
+      customerNotice: report.customerExplanation
+    };
+  }
+};
 export {
+  ChannelDataPipelineTraceEngine,
   EventEmitter,
-  MeshAuth
+  MeshAuth,
+  PipelineStage,
+  TriageSeverity
 };
 //# sourceMappingURL=index.mjs.map
