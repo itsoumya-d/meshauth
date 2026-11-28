@@ -50,4 +50,88 @@ declare class EventEmitter<T extends Record<string, any>> {
     emit<K extends keyof T>(event: K, data: T[K]): void;
 }
 
-export { type AuthResult, type AuthenticationResponse, EventEmitter, MeshAuth, type MeshAuthOptions, type RegistrationResponse, type StoredCredential };
+declare enum PipelineStage {
+    RECEIPT = "RECEIPT",
+    PARSING = "PARSING",
+    MATCHING = "MATCHING",
+    LOADING = "LOADING"
+}
+declare enum TriageSeverity {
+    CRITICAL = "CRITICAL",
+    HIGH = "HIGH",
+    MEDIUM = "MEDIUM",
+    LOW = "LOW"
+}
+interface DataSubmissionBatch {
+    batchId: string;
+    partnerId: string;
+    authToken: string;
+    fileName: string;
+    format: 'csv' | 'json';
+    content: string;
+    submittedAt?: number;
+}
+interface RecordProcessingTrace {
+    recordIndex: number;
+    entityKey?: string;
+    raw: any;
+    parsed?: any;
+    matchedEntity?: any;
+    status: 'SUCCESS' | 'FAILED';
+    failedStage?: PipelineStage;
+    failureReason?: string;
+}
+interface StageMetrics {
+    processed: number;
+    errors: number;
+}
+interface PipelineTraceReport {
+    batchId: string;
+    partnerId: string;
+    fileName: string;
+    totalRecords: number;
+    successfulRecords: number;
+    failedRecords: number;
+    stageBreakdown: Record<PipelineStage, StageMetrics>;
+    triageSeverity: TriageSeverity;
+    customerExplanation: string;
+    traces: RecordProcessingTrace[];
+}
+interface PartnerConfig {
+    partnerId: string;
+    secretToken: string;
+    allowedScheduleWindows?: {
+        startHour: number;
+        endHour: number;
+    };
+}
+declare class ChannelDataPipelineTraceEngine {
+    private partners;
+    private catalog;
+    private loadedDatabase;
+    /**
+     * Register a partner with authorization credentials and optional submission schedule window.
+     */
+    registerPartner(partnerId: string, secretToken: string, allowedScheduleWindows?: {
+        startHour: number;
+        endHour: number;
+    }): void;
+    /**
+     * Register reference catalog entity for master data matching (e.g., account ID, product SKU, partner code).
+     */
+    registerCatalogEntity(entityKey: string, metadata: Record<string, any>): void;
+    /**
+     * Trace an incoming data submission across receipt, parsing, matching, and database loading.
+     */
+    processBatch(submission: DataSubmissionBatch): Promise<PipelineTraceReport>;
+    /**
+     * Triage an ingestion report into structured support ticket classifications and partner responses.
+     */
+    triageIssue(report: PipelineTraceReport): {
+        action: string;
+        priority: string;
+        customerNotice: string;
+    };
+}
+
+export { type AuthResult, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type DataSubmissionBatch, EventEmitter, MeshAuth, type MeshAuthOptions, type PartnerConfig, PipelineStage, type PipelineTraceReport, type RecordProcessingTrace, type RegistrationResponse, type StageMetrics, type StoredCredential, TriageSeverity };
