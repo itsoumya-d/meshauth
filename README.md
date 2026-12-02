@@ -268,6 +268,40 @@ console.log(`Action: ${ticket.action}, Priority: ${ticket.priority}`);
 
 ---
 
+## Downstream Data Quality & Contract Gate
+
+### What it does
+
+`evaluateBatchQuality` and `publishIfHealthy` validate ingested event or telemetry batches against typed column, range, enum, uniqueness, and timestamp-skew contracts before clean records reach a downstream table or queue, quarantining malformed rows and blocking downstream writes when error rates breach tolerance.
+
+### Runnable Example
+
+```typescript
+import { evaluateBatchQuality, publishIfHealthy } from './dist/index.mjs';
+
+const contract = {
+  contractId: 'telemetry-v1',
+  requiredColumns: ['eventId', 'deviceId', 'temperatureC'],
+  numericBounds: { temperatureC: { min: -40, max: 85 } },
+  uniqueKey: 'eventId',
+  maxErrorRate: 0.0,
+};
+
+const { report, sinkResult } = await publishIfHealthy(
+  [{ eventId: 'evt-1', deviceId: 'dev-1', temperatureC: 24.5 }],
+  contract,
+  async (clean) => ({ written: clean.length }),
+);
+console.log(report.passed, sinkResult.written);
+```
+
+### Limits
+
+- Uniqueness (`uniqueKey`) checks keys within the submitted batch only; cross-batch deduplication belongs in the destination warehouse or stream processor.
+- All records in a batch must fit in process memory during validation.
+
+---
+
 ## 📄 License
 
 **Dual-licensed — choose either:**

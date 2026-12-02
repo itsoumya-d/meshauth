@@ -134,4 +134,53 @@ declare class ChannelDataPipelineTraceEngine {
     };
 }
 
-export { type AuthResult, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type DataSubmissionBatch, EventEmitter, MeshAuth, type MeshAuthOptions, type PartnerConfig, PipelineStage, type PipelineTraceReport, type RecordProcessingTrace, type RegistrationResponse, type StageMetrics, type StoredCredential, TriageSeverity };
+type QualityViolationCode = 'INVALID_RECORD' | 'MISSING_COLUMN' | 'INVALID_NUMBER' | 'RANGE_VIOLATION' | 'ENUM_VIOLATION' | 'DUPLICATE_KEY' | 'STALE_TIMESTAMP';
+interface NumericBound {
+    min?: number;
+    max?: number;
+    integerOnly?: boolean;
+}
+interface DataQualityContract {
+    contractId: string;
+    requiredColumns: string[];
+    numericBounds?: Record<string, NumericBound>;
+    allowedValues?: Record<string, string[]>;
+    uniqueKey?: string;
+    maxErrorRate?: number;
+    freshnessField?: string;
+    maxSkewMs?: number;
+    referenceTimeMs?: number;
+}
+interface QualityViolation {
+    index: number;
+    field: string;
+    code: QualityViolationCode;
+    message: string;
+}
+interface QuarantinedRecord<T = unknown> {
+    index: number;
+    record: T;
+    reasons: string[];
+}
+interface DataQualityReport<T = Record<string, unknown>> {
+    contractId: string;
+    passed: boolean;
+    totalRecords: number;
+    validRecords: T[];
+    quarantinedRecords: QuarantinedRecord[];
+    errorRate: number;
+    violations: QualityViolation[];
+}
+declare class DataQualityGateError extends Error {
+    readonly report: DataQualityReport<any>;
+    constructor(message: string, report: DataQualityReport<any>);
+}
+/** Validate a record batch against a schema/quality contract before downstream load. */
+declare function evaluateBatchQuality<T = Record<string, unknown>>(records: readonly unknown[], contract: DataQualityContract): DataQualityReport<T>;
+/** Gate a downstream sink write behind evaluateBatchQuality and wrap sink errors cleanly. */
+declare function publishIfHealthy<T = Record<string, unknown>, R = unknown>(records: readonly unknown[], contract: DataQualityContract, downstreamSink: (cleanRecords: T[]) => Promise<R> | R): Promise<{
+    report: DataQualityReport<T>;
+    sinkResult: R;
+}>;
+
+export { type AuthResult, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type DataQualityContract, DataQualityGateError, type DataQualityReport, type DataSubmissionBatch, EventEmitter, MeshAuth, type MeshAuthOptions, type NumericBound, type PartnerConfig, PipelineStage, type PipelineTraceReport, type QualityViolation, type QualityViolationCode, type QuarantinedRecord, type RecordProcessingTrace, type RegistrationResponse, type StageMetrics, type StoredCredential, TriageSeverity, evaluateBatchQuality, publishIfHealthy };

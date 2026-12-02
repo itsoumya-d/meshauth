@@ -7,3 +7,4 @@ export * from './meshauth';
 export * from './types';
 export * from './events';
 export * from './data-pipeline-tracer';
+export * from './data-quality-gate';

@@ -691,11 +691,150 @@ var ChannelDataPipelineTraceEngine = class {
     };
   }
 };
+
+// src/data-quality-gate.ts
+var DataQualityGateError = class extends Error {
+  report;
+  constructor(message, report) {
+    super(message);
+    this.name = "DataQualityGateError";
+    this.report = report;
+  }
+};
+function assertValidContract(contract) {
+  if (!contract || typeof contract !== "object" || Array.isArray(contract)) {
+    throw new TypeError("DataQualityGate: contract must be an object");
+  }
+  if (typeof contract.contractId !== "string" || !contract.contractId.trim()) {
+    throw new TypeError("DataQualityGate: contractId must be a non-empty string");
+  }
+  if (!Array.isArray(contract.requiredColumns) || contract.requiredColumns.length === 0) {
+    throw new TypeError("DataQualityGate: requiredColumns must be a non-empty array");
+  }
+  if (contract.maxErrorRate !== void 0) {
+    if (typeof contract.maxErrorRate !== "number" || !Number.isFinite(contract.maxErrorRate) || contract.maxErrorRate < 0 || contract.maxErrorRate > 1) {
+      throw new RangeError("DataQualityGate: maxErrorRate must be a finite number between 0 and 1");
+    }
+  }
+  if (contract.maxSkewMs !== void 0 && (typeof contract.maxSkewMs !== "number" || !Number.isFinite(contract.maxSkewMs) || contract.maxSkewMs < 0)) {
+    throw new RangeError("DataQualityGate: maxSkewMs must be a non-negative finite number");
+  }
+}
+function validateRecord(rec, index, contract, seenKeys, nowMs) {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+    return [{ index, field: "$", code: "INVALID_RECORD", message: "Record must be a plain object" }];
+  }
+  const obj = rec;
+  const out = [];
+  for (const col of contract.requiredColumns) {
+    const val = obj[col];
+    if (val === void 0 || val === null || typeof val === "string" && !val.trim()) {
+      out.push({ index, field: col, code: "MISSING_COLUMN", message: `Required column '${col}' is missing or empty` });
+    }
+  }
+  for (const [field, bound] of Object.entries(contract.numericBounds || {})) {
+    if (obj[field] === void 0 || obj[field] === null) continue;
+    const raw = obj[field];
+    const num = typeof raw === "number" ? raw : Number.NaN;
+    if (!Number.isFinite(num)) {
+      out.push({ index, field, code: "INVALID_NUMBER", message: `Field '${field}' must be a finite number` });
+      continue;
+    }
+    if (bound.integerOnly && !Number.isInteger(num)) {
+      out.push({ index, field, code: "RANGE_VIOLATION", message: `Field '${field}' must be an integer` });
+    }
+    if (bound.min !== void 0 && num < bound.min) {
+      out.push({ index, field, code: "RANGE_VIOLATION", message: `Field '${field}' (${num}) is below min ${bound.min}` });
+    }
+    if (bound.max !== void 0 && num > bound.max) {
+      out.push({ index, field, code: "RANGE_VIOLATION", message: `Field '${field}' (${num}) exceeds max ${bound.max}` });
+    }
+  }
+  for (const [field, allowed] of Object.entries(contract.allowedValues || {})) {
+    const raw = obj[field];
+    if (raw === void 0 || raw === null) continue;
+    if (!allowed.includes(String(raw))) {
+      out.push({ index, field, code: "ENUM_VIOLATION", message: `Field '${field}' value '${String(raw)}' is not allowed` });
+    }
+  }
+  if (contract.uniqueKey) {
+    const keyVal = obj[contract.uniqueKey];
+    if (keyVal !== void 0 && keyVal !== null) {
+      const k = String(keyVal);
+      if (seenKeys.has(k)) {
+        out.push({ index, field: contract.uniqueKey, code: "DUPLICATE_KEY", message: `Duplicate key '${k}' for '${contract.uniqueKey}'` });
+      } else {
+        seenKeys.add(k);
+      }
+    }
+  }
+  if (contract.freshnessField && contract.maxSkewMs !== void 0) {
+    const tsRaw = obj[contract.freshnessField];
+    const tsMs = typeof tsRaw === "number" ? tsRaw : typeof tsRaw === "string" ? Date.parse(tsRaw) : Number.NaN;
+    if (!Number.isFinite(tsMs) || Math.abs(nowMs - tsMs) > contract.maxSkewMs) {
+      out.push({ index, field: contract.freshnessField, code: "STALE_TIMESTAMP", message: `Timestamp on '${contract.freshnessField}' exceeds allowed skew` });
+    }
+  }
+  return out;
+}
+function evaluateBatchQuality(records, contract) {
+  assertValidContract(contract);
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new TypeError("DataQualityGate: records must be a non-empty array");
+  }
+  const validRecords = [];
+  const quarantinedRecords = [];
+  const violations = [];
+  const seenKeys = /* @__PURE__ */ new Set();
+  const nowMs = contract.referenceTimeMs ?? Date.now();
+  for (let i = 0; i < records.length; i += 1) {
+    const rowViolations = validateRecord(records[i], i, contract, seenKeys, nowMs);
+    if (rowViolations.length === 0) {
+      validRecords.push(records[i]);
+    } else {
+      violations.push(...rowViolations);
+      quarantinedRecords.push({ index: i, record: records[i], reasons: rowViolations.map((v) => v.message) });
+    }
+  }
+  const errorRate = quarantinedRecords.length / records.length;
+  const threshold = contract.maxErrorRate ?? 0;
+  return {
+    contractId: contract.contractId,
+    passed: errorRate <= threshold,
+    totalRecords: records.length,
+    validRecords,
+    quarantinedRecords,
+    errorRate,
+    violations
+  };
+}
+async function publishIfHealthy(records, contract, downstreamSink) {
+  if (typeof downstreamSink !== "function") {
+    throw new TypeError("DataQualityGate: downstreamSink must be a function");
+  }
+  const report = evaluateBatchQuality(records, contract);
+  if (!report.passed) {
+    throw new DataQualityGateError(
+      `Quality contract '${report.contractId}' failed: errorRate=${report.errorRate.toFixed(4)} (${report.quarantinedRecords.length}/${report.totalRecords} quarantined)`,
+      report
+    );
+  }
+  try {
+    const sinkResult = await downstreamSink(report.validRecords);
+    return { report, sinkResult };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Downstream sink failed for '${report.contractId}': ${detail}`);
+  }
+}
 export {
   ChannelDataPipelineTraceEngine,
+  DataQualityGateError,
   EventEmitter,
   MeshAuth,
   PipelineStage,
-  TriageSeverity
+  TriageSeverity,
+  evaluateBatchQuality,
+  publishIfHealthy
 };
 //# sourceMappingURL=index.mjs.map
