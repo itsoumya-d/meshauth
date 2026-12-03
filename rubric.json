@@ -1,0 +1,41 @@
+{
+  "version": "1.0.0",
+  "passThreshold": 80,
+  "checks": [
+    {
+      "id": "rp_id_format",
+      "weight": 20,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "rpId is trimmed lowercase domain matching ^[a-z0-9.-]+$"
+    },
+    {
+      "id": "origin_https_norm",
+      "weight": 15,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "origin is trimmed lowercase https:// URL without trailing slash"
+    },
+    {
+      "id": "timestamp_bounds",
+      "weight": 25,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "createdAt > 0 finite integer, expiresAt >= createdAt, TTL <= 86400000 ms"
+    },
+    {
+      "id": "metadata_defaults",
+      "weight": 15,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "scopes is an array, metadata is a plain object, username is trimmed"
+    },
+    {
+      "id": "credential_integrity",
+      "weight": 25,
+      "threshold": 1,
+      "kind": "non_mechanical",
+      "description": "non-empty credentialId, non-empty username, and valid 3-part base64url token when success is true"
+    }
+  ]
+}

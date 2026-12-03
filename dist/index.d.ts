@@ -183,4 +183,86 @@ declare function publishIfHealthy<T = Record<string, unknown>, R = unknown>(reco
     sinkResult: R;
 }>;
 
-export { type AuthResult, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type DataQualityContract, DataQualityGateError, type DataQualityReport, type DataSubmissionBatch, EventEmitter, MeshAuth, type MeshAuthOptions, type NumericBound, type PartnerConfig, PipelineStage, type PipelineTraceReport, type QualityViolation, type QualityViolationCode, type QuarantinedRecord, type RecordProcessingTrace, type RegistrationResponse, type StageMetrics, type StoredCredential, TriageSeverity, evaluateBatchQuality, publishIfHealthy };
+type RubricCheckKind = 'mechanical' | 'non_mechanical';
+type AuthRubricCheckId = 'rp_id_format' | 'origin_https_norm' | 'timestamp_bounds' | 'metadata_defaults' | 'credential_integrity';
+interface RubricCheck {
+    id: AuthRubricCheckId;
+    weight: number;
+    threshold: number;
+    kind: RubricCheckKind;
+    description: string;
+}
+interface RubricConfig {
+    version: string;
+    passThreshold: number;
+    checks: RubricCheck[];
+}
+interface AuthOutputArtifact {
+    success: boolean;
+    credentialId: string;
+    username: string;
+    rpId: string;
+    origin: string;
+    createdAt: number;
+    expiresAt: number;
+    token?: string;
+    scopes?: string[];
+    metadata?: Record<string, unknown>;
+}
+interface CheckEvaluation {
+    id: AuthRubricCheckId;
+    kind: RubricCheckKind;
+    weight: number;
+    passed: boolean;
+    earned: number;
+    reason?: string;
+}
+interface VerifyResult {
+    score: number;
+    maxScore: number;
+    threshold: number;
+    passed: boolean;
+    checks: CheckEvaluation[];
+    nonMechanicalFaults: string[];
+    humanReport: string[];
+}
+interface RepairResult {
+    artifact: AuthOutputArtifact;
+    repairedFields: string[];
+}
+interface LedgerEntry {
+    round: number;
+    score: number;
+    passed: boolean;
+    repairedFields: string[];
+    nonMechanicalFaults: string[];
+    timestamp: string;
+}
+interface VerifyLoopOptions {
+    rubric?: RubricConfig;
+    rubricPath?: string;
+    ledgerPath?: string;
+    maxRounds?: number;
+}
+interface LoopResult {
+    initialScore: number;
+    finalScore: number;
+    passed: boolean;
+    roundsExecuted: number;
+    artifact: AuthOutputArtifact;
+    finalVerification: VerifyResult;
+    ledger: LedgerEntry[];
+}
+declare class VerifyRepairError extends Error {
+    readonly code: string;
+    constructor(code: string, message: string);
+}
+declare const MAX_SESSION_TTL_MS = 86400000;
+declare const DEFAULT_RUBRIC: RubricConfig;
+declare function validateRubric(raw: unknown): RubricConfig;
+declare function loadRubric(rubricPath?: string): Promise<RubricConfig>;
+declare function verifyAuthArtifact(artifact: AuthOutputArtifact, rubric?: RubricConfig): VerifyResult;
+declare function repairAuthArtifact(artifact: AuthOutputArtifact): RepairResult;
+declare function verifyAndRepairAuthLoop(artifact: AuthOutputArtifact, options?: VerifyLoopOptions): Promise<LoopResult>;
+
+export { type AuthOutputArtifact, type AuthResult, type AuthRubricCheckId, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type CheckEvaluation, DEFAULT_RUBRIC, type DataQualityContract, DataQualityGateError, type DataQualityReport, type DataSubmissionBatch, EventEmitter, type LedgerEntry, type LoopResult, MAX_SESSION_TTL_MS, MeshAuth, type MeshAuthOptions, type NumericBound, type PartnerConfig, PipelineStage, type PipelineTraceReport, type QualityViolation, type QualityViolationCode, type QuarantinedRecord, type RecordProcessingTrace, type RegistrationResponse, type RepairResult, type RubricCheck, type RubricCheckKind, type RubricConfig, type StageMetrics, type StoredCredential, TriageSeverity, type VerifyLoopOptions, VerifyRepairError, type VerifyResult, evaluateBatchQuality, loadRubric, publishIfHealthy, repairAuthArtifact, validateRubric, verifyAndRepairAuthLoop, verifyAuthArtifact };

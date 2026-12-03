@@ -21,13 +21,21 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var index_exports = {};
 __export(index_exports, {
   ChannelDataPipelineTraceEngine: () => ChannelDataPipelineTraceEngine,
+  DEFAULT_RUBRIC: () => DEFAULT_RUBRIC,
   DataQualityGateError: () => DataQualityGateError,
   EventEmitter: () => EventEmitter,
+  MAX_SESSION_TTL_MS: () => MAX_SESSION_TTL_MS,
   MeshAuth: () => MeshAuth,
   PipelineStage: () => PipelineStage,
   TriageSeverity: () => TriageSeverity,
+  VerifyRepairError: () => VerifyRepairError,
   evaluateBatchQuality: () => evaluateBatchQuality,
-  publishIfHealthy: () => publishIfHealthy
+  loadRubric: () => loadRubric,
+  publishIfHealthy: () => publishIfHealthy,
+  repairAuthArtifact: () => repairAuthArtifact,
+  validateRubric: () => validateRubric,
+  verifyAndRepairAuthLoop: () => verifyAndRepairAuthLoop,
+  verifyAuthArtifact: () => verifyAuthArtifact
 });
 module.exports = __toCommonJS(index_exports);
 
@@ -860,15 +868,247 @@ async function publishIfHealthy(records, contract, downstreamSink) {
     throw new Error(`Downstream sink failed for '${report.contractId}': ${detail}`);
   }
 }
+
+// src/verify-repair.ts
+var VerifyRepairError = class extends Error {
+  code;
+  constructor(code, message) {
+    super(message);
+    this.name = "VerifyRepairError";
+    this.code = code;
+  }
+};
+var MAX_SESSION_TTL_MS = 864e5;
+var DEFAULT_RUBRIC = {
+  version: "1.0.0",
+  passThreshold: 80,
+  checks: [
+    { id: "rp_id_format", weight: 20, threshold: 1, kind: "mechanical", description: "rpId lowercase domain matching ^[a-z0-9.-]+$" },
+    { id: "origin_https_norm", weight: 15, threshold: 1, kind: "mechanical", description: "origin trimmed lowercase https:// URL without trailing slash" },
+    { id: "timestamp_bounds", weight: 25, threshold: 1, kind: "mechanical", description: "createdAt > 0 finite integer, expiresAt >= createdAt, TTL <= 86400000 ms" },
+    { id: "metadata_defaults", weight: 15, threshold: 1, kind: "mechanical", description: "scopes array present, metadata plain object, username trimmed" },
+    { id: "credential_integrity", weight: 25, threshold: 1, kind: "non_mechanical", description: "non-empty credentialId, non-empty username, valid 3-part token if success" }
+  ]
+};
+var RP_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+var ORIGIN_RE = /^https:\/\/[a-z0-9.-]+(?::\d+)?$/;
+var TOKEN_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+function validateRubric(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new VerifyRepairError("INVALID_RUBRIC", "Rubric must be a JSON object");
+  }
+  const obj = raw;
+  const checks = obj.checks;
+  const passThreshold = obj.passThreshold;
+  if (!Array.isArray(checks) || checks.length === 0) {
+    throw new VerifyRepairError("INVALID_RUBRIC", "Rubric must define non-empty checks array");
+  }
+  if (typeof passThreshold !== "number" || passThreshold < 0 || passThreshold > 100) {
+    throw new VerifyRepairError("INVALID_RUBRIC", "passThreshold must be between 0 and 100");
+  }
+  let sum = 0;
+  for (const c of checks) {
+    if (!c || typeof c !== "object" || typeof c.weight !== "number" || c.weight <= 0) {
+      throw new VerifyRepairError("INVALID_RUBRIC", "Each rubric check requires positive weight");
+    }
+    sum += c.weight;
+  }
+  if (sum !== 100) {
+    throw new VerifyRepairError("INVALID_RUBRIC", `Rubric check weights must sum to 100 (got ${sum})`);
+  }
+  return obj;
+}
+async function loadRubric(rubricPath) {
+  if (!rubricPath) return DEFAULT_RUBRIC;
+  const fsMod = "node:fs/promises";
+  let text;
+  try {
+    const fs = await import(fsMod);
+    text = await fs.readFile(rubricPath, "utf-8");
+  } catch (err) {
+    throw new VerifyRepairError("RUBRIC_LOAD_ERROR", `Failed reading rubric at ${rubricPath}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    return validateRubric(JSON.parse(text));
+  } catch (err) {
+    if (err instanceof VerifyRepairError) throw err;
+    throw new VerifyRepairError("INVALID_RUBRIC", `Malformed rubric JSON at ${rubricPath}`);
+  }
+}
+function assertArtifactObject(artifact) {
+  if (!artifact || typeof artifact !== "object" || Array.isArray(artifact)) {
+    throw new VerifyRepairError("INVALID_ARTIFACT", "Auth output artifact must be a plain object");
+  }
+  return artifact;
+}
+function verifyAuthArtifact(artifact, rubric = DEFAULT_RUBRIC) {
+  assertArtifactObject(artifact);
+  const cfg = validateRubric(rubric);
+  const checks = [];
+  const nonMechanicalFaults = [];
+  const humanReport = [];
+  let score = 0;
+  for (const check of cfg.checks) {
+    let passed = false;
+    let reason;
+    if (check.id === "rp_id_format") {
+      passed = typeof artifact.rpId === "string" && RP_RE.test(artifact.rpId) && artifact.rpId === artifact.rpId.trim().toLowerCase();
+      if (!passed) reason = `Invalid rpId format: ${String(artifact.rpId)}`;
+    } else if (check.id === "origin_https_norm") {
+      passed = typeof artifact.origin === "string" && ORIGIN_RE.test(artifact.origin);
+      if (!passed) reason = `Origin must be trimmed lowercase https:// URL without trailing slash: ${String(artifact.origin)}`;
+    } else if (check.id === "timestamp_bounds") {
+      const cOk = typeof artifact.createdAt === "number" && Number.isFinite(artifact.createdAt) && artifact.createdAt > 0;
+      const eOk = typeof artifact.expiresAt === "number" && Number.isFinite(artifact.expiresAt) && artifact.expiresAt >= artifact.createdAt;
+      const ttlOk = cOk && eOk && artifact.expiresAt - artifact.createdAt <= MAX_SESSION_TTL_MS;
+      passed = ttlOk;
+      if (!passed) reason = `Invalid timestamp bounds (createdAt=${String(artifact.createdAt)}, expiresAt=${String(artifact.expiresAt)})`;
+    } else if (check.id === "metadata_defaults") {
+      const userTrim = typeof artifact.username === "string" && artifact.username === artifact.username.trim();
+      const scopesOk = Array.isArray(artifact.scopes);
+      const metaOk = Boolean(artifact.metadata) && typeof artifact.metadata === "object" && !Array.isArray(artifact.metadata);
+      passed = userTrim && scopesOk && metaOk;
+      if (!passed) reason = "Username whitespace or missing scopes/metadata container";
+    } else if (check.id === "credential_integrity") {
+      const credOk = typeof artifact.credentialId === "string" && artifact.credentialId.trim().length > 0;
+      const userOk = typeof artifact.username === "string" && artifact.username.trim().length > 0;
+      const tokOk = artifact.success !== true || typeof artifact.token === "string" && TOKEN_RE.test(artifact.token);
+      passed = credOk && userOk && tokOk;
+      if (!passed) {
+        const faults = [];
+        if (!credOk) faults.push("credentialId is missing or empty (cannot be invented)");
+        if (!userOk) faults.push("username is missing or empty (cannot be invented)");
+        if (!tokOk) faults.push("token is missing or invalid 3-part base64url JWT (cannot fabricate signature)");
+        reason = faults.join("; ");
+        nonMechanicalFaults.push(...faults);
+        humanReport.push(...faults);
+      }
+    }
+    const earned = passed ? check.weight : 0;
+    score += earned;
+    checks.push({ id: check.id, kind: check.kind, weight: check.weight, passed, earned, reason });
+  }
+  return {
+    score,
+    maxScore: 100,
+    threshold: cfg.passThreshold,
+    passed: score >= cfg.passThreshold && nonMechanicalFaults.length === 0,
+    checks,
+    nonMechanicalFaults,
+    humanReport
+  };
+}
+function repairAuthArtifact(artifact) {
+  assertArtifactObject(artifact);
+  const next = { ...artifact };
+  const repairedFields = [];
+  if (typeof next.rpId === "string") {
+    const cleanRp = next.rpId.trim().toLowerCase();
+    if (cleanRp !== next.rpId) {
+      next.rpId = cleanRp;
+      repairedFields.push("rpId");
+    }
+  }
+  if (typeof next.origin === "string") {
+    const cleanOrigin = next.origin.trim().toLowerCase().replace(/\/+$/, "");
+    if (cleanOrigin !== next.origin) {
+      next.origin = cleanOrigin;
+      repairedFields.push("origin");
+    }
+  }
+  if (typeof next.username === "string" && next.username.trim() !== next.username) {
+    next.username = next.username.trim();
+    repairedFields.push("username");
+  }
+  const nowMs = Date.now();
+  let created = typeof next.createdAt === "number" && Number.isFinite(next.createdAt) && next.createdAt > 0 ? Math.trunc(next.createdAt) : nowMs;
+  let expires = typeof next.expiresAt === "number" && Number.isFinite(next.expiresAt) && next.expiresAt > 0 ? Math.trunc(next.expiresAt) : created + 36e5;
+  if (expires < created) {
+    const tmp = created;
+    created = expires;
+    expires = tmp;
+  }
+  if (expires - created > MAX_SESSION_TTL_MS) {
+    expires = created + MAX_SESSION_TTL_MS;
+  }
+  if (created !== next.createdAt) {
+    next.createdAt = created;
+    repairedFields.push("createdAt");
+  }
+  if (expires !== next.expiresAt) {
+    next.expiresAt = expires;
+    repairedFields.push("expiresAt");
+  }
+  if (!Array.isArray(next.scopes)) {
+    next.scopes = [];
+    repairedFields.push("scopes");
+  }
+  if (!next.metadata || typeof next.metadata !== "object" || Array.isArray(next.metadata)) {
+    next.metadata = {};
+    repairedFields.push("metadata");
+  }
+  return { artifact: next, repairedFields };
+}
+async function verifyAndRepairAuthLoop(artifact, options = {}) {
+  assertArtifactObject(artifact);
+  const rubric = options.rubric ?? await loadRubric(options.rubricPath);
+  const maxRounds = Math.min(Math.max(1, Math.trunc(options.maxRounds ?? 3)), 3);
+  let current = { ...artifact };
+  let verification = verifyAuthArtifact(current, rubric);
+  const initialScore = verification.score;
+  const ledger = [];
+  let roundsExecuted = 0;
+  for (let round = 1; round <= maxRounds; round++) {
+    if (verification.passed) break;
+    const { artifact: repaired, repairedFields } = repairAuthArtifact(current);
+    current = repaired;
+    verification = verifyAuthArtifact(current, rubric);
+    roundsExecuted = round;
+    ledger.push({
+      round,
+      score: verification.score,
+      passed: verification.passed,
+      repairedFields,
+      nonMechanicalFaults: verification.nonMechanicalFaults,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    if (repairedFields.length === 0) break;
+  }
+  if (options.ledgerPath && ledger.length > 0) {
+    const fsMod = "node:fs/promises";
+    const pathMod = "node:path";
+    const fs = await import(fsMod);
+    const path = await import(pathMod);
+    await fs.mkdir(path.dirname(options.ledgerPath), { recursive: true });
+    await fs.appendFile(options.ledgerPath, ledger.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+  }
+  return {
+    initialScore,
+    finalScore: verification.score,
+    passed: verification.passed,
+    roundsExecuted,
+    artifact: current,
+    finalVerification: verification,
+    ledger
+  };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   ChannelDataPipelineTraceEngine,
+  DEFAULT_RUBRIC,
   DataQualityGateError,
   EventEmitter,
+  MAX_SESSION_TTL_MS,
   MeshAuth,
   PipelineStage,
   TriageSeverity,
+  VerifyRepairError,
   evaluateBatchQuality,
-  publishIfHealthy
+  loadRubric,
+  publishIfHealthy,
+  repairAuthArtifact,
+  validateRubric,
+  verifyAndRepairAuthLoop,
+  verifyAuthArtifact
 });
 //# sourceMappingURL=index.js.map
