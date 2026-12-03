@@ -1051,6 +1051,279 @@ async function verifyAndRepairAuthLoop(artifact, options = {}) {
     ledger
   };
 }
+
+// src/pipeline-verify-repair.ts
+var DEFAULT_PIPELINE_RUBRIC = {
+  version: "1.0.0",
+  passThreshold: 80,
+  maxRounds: 3,
+  checks: [
+    {
+      id: "batch_ids_trimmed",
+      weight: 15,
+      threshold: 1,
+      kind: "mechanical",
+      description: "batchId, partnerId, and fileName have no leading or trailing whitespace"
+    },
+    {
+      id: "record_counts_consistent",
+      weight: 20,
+      threshold: 1,
+      kind: "mechanical",
+      description: "totalRecords, successfulRecords, and failedRecords are non-negative integers matching traces"
+    },
+    {
+      id: "severity_normalized",
+      weight: 20,
+      threshold: 1,
+      kind: "mechanical",
+      description: "triageSeverity is canonical uppercase CRITICAL, HIGH, MEDIUM, or LOW"
+    },
+    {
+      id: "traces_array_present",
+      weight: 20,
+      threshold: 1,
+      kind: "mechanical",
+      description: "traces array and all 4 PipelineStage stageBreakdown entries are present"
+    },
+    {
+      id: "identity_and_explanation_present",
+      weight: 25,
+      threshold: 1,
+      kind: "non_mechanical",
+      description: "batchId, partnerId, and customerExplanation are non-empty human-verifiable strings"
+    }
+  ]
+};
+var VALID_SEVERITIES = /* @__PURE__ */ new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
+var PIPELINE_STAGES = ["RECEIPT", "PARSING", "MATCHING", "LOADING"];
+function validateRubric2(rubric) {
+  if (!rubric || !Array.isArray(rubric.checks)) {
+    throw new Error("Invalid pipeline rubric: checks array required");
+  }
+  const total = rubric.checks.reduce((acc, c) => acc + c.weight, 0);
+  if (total !== 100) {
+    throw new Error(`Invalid pipeline rubric: weights must sum to 100 (got ${total})`);
+  }
+}
+async function loadPipelineRubric(rubricPath) {
+  if (!rubricPath) return DEFAULT_PIPELINE_RUBRIC;
+  const fsMod = "node:fs/promises";
+  const fs = await import(
+    /* @vite-ignore */
+    fsMod
+  );
+  const raw = await fs.readFile(rubricPath, "utf-8");
+  const parsed = JSON.parse(raw);
+  validateRubric2(parsed);
+  return parsed;
+}
+function evalCheck(id, report) {
+  if (id === "batch_ids_trimmed") {
+    for (const k of ["batchId", "partnerId", "fileName"]) {
+      const v = report[k];
+      if (typeof v !== "string" || v !== v.trim()) {
+        return [false, `${k} contains untrimmed whitespace or is missing`];
+      }
+    }
+    return [true, "identifiers trimmed"];
+  }
+  if (id === "record_counts_consistent") {
+    const total = report.totalRecords;
+    const ok = report.successfulRecords;
+    const fail = report.failedRecords;
+    if (!Number.isInteger(total) || !Number.isInteger(ok) || !Number.isInteger(fail)) {
+      return [false, "counts must be integers"];
+    }
+    if (total < 0 || ok < 0 || fail < 0) {
+      return [false, "counts must be non-negative"];
+    }
+    if (total !== ok + fail) {
+      return [false, "totalRecords does not equal successfulRecords + failedRecords"];
+    }
+    if (Array.isArray(report.traces) && report.traces.length !== total) {
+      return [false, "totalRecords does not match traces.length"];
+    }
+    return [true, "record counts consistent"];
+  }
+  if (id === "severity_normalized") {
+    const sev = report.triageSeverity;
+    if (typeof sev === "string" && VALID_SEVERITIES.has(sev)) {
+      return [true, "triageSeverity canonical"];
+    }
+    return [false, `triageSeverity '${String(sev)}' must be uppercase CRITICAL/HIGH/MEDIUM/LOW`];
+  }
+  if (id === "traces_array_present") {
+    if (!Array.isArray(report.traces)) {
+      return [false, "traces array missing"];
+    }
+    const sb = report.stageBreakdown;
+    if (!sb || typeof sb !== "object" || Array.isArray(sb)) {
+      return [false, "stageBreakdown object missing"];
+    }
+    for (const st of PIPELINE_STAGES) {
+      if (!sb[st] || typeof sb[st] !== "object") {
+        return [false, `stageBreakdown.${st} missing`];
+      }
+    }
+    return [true, "traces and stageBreakdown complete"];
+  }
+  if (id === "identity_and_explanation_present") {
+    const b = typeof report.batchId === "string" ? report.batchId.trim() : "";
+    const p = typeof report.partnerId === "string" ? report.partnerId.trim() : "";
+    const exp = typeof report.customerExplanation === "string" ? report.customerExplanation.trim() : "";
+    if (!b || !p || !exp) {
+      return [false, "batchId, partnerId, and customerExplanation require human input"];
+    }
+    return [true, "identity and explanation present"];
+  }
+  return [false, `unknown rubric check: ${id}`];
+}
+function verifyPipelineTraceReport(report, rubric = DEFAULT_PIPELINE_RUBRIC) {
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    throw new Error("PipelineTraceReport payload must be a JSON object");
+  }
+  validateRubric2(rubric);
+  const obj = report;
+  const checks = [];
+  const nonMechanicalFaults = [];
+  const humanReport = [];
+  let score = 0;
+  for (const check of rubric.checks) {
+    const [passed, reason] = evalCheck(check.id, obj);
+    const earned = passed ? check.weight : 0;
+    score += earned;
+    checks.push({
+      id: check.id,
+      kind: check.kind,
+      weight: check.weight,
+      passed,
+      earned,
+      reason: passed ? void 0 : reason
+    });
+    if (!passed && check.kind === "non_mechanical") {
+      nonMechanicalFaults.push(check.id);
+      humanReport.push(`${check.id}: ${reason}`);
+    }
+  }
+  return {
+    score,
+    maxScore: 100,
+    threshold: rubric.passThreshold,
+    passed: score >= rubric.passThreshold,
+    checks,
+    nonMechanicalFaults,
+    humanReport
+  };
+}
+function repairPipelineTraceReport(report) {
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    throw new Error("PipelineTraceReport payload must be a JSON object");
+  }
+  const copy = JSON.parse(JSON.stringify(report));
+  const repairedFields = [];
+  for (const k of ["batchId", "partnerId", "fileName"]) {
+    if (typeof copy[k] === "string") {
+      const trimmed = copy[k].trim();
+      if (trimmed !== copy[k]) {
+        copy[k] = trimmed;
+        repairedFields.push(k);
+      }
+    }
+  }
+  if (typeof copy.triageSeverity === "string") {
+    const norm = copy.triageSeverity.trim().toUpperCase();
+    if (VALID_SEVERITIES.has(norm) && norm !== copy.triageSeverity) {
+      copy.triageSeverity = norm;
+      repairedFields.push("triageSeverity");
+    }
+  }
+  if (!Array.isArray(copy.traces)) {
+    copy.traces = [];
+    repairedFields.push("traces");
+  }
+  if (!copy.stageBreakdown || typeof copy.stageBreakdown !== "object" || Array.isArray(copy.stageBreakdown)) {
+    copy.stageBreakdown = {};
+    repairedFields.push("stageBreakdown");
+  }
+  const sb = copy.stageBreakdown;
+  for (const st of PIPELINE_STAGES) {
+    if (!sb[st] || typeof sb[st] !== "object") {
+      sb[st] = { processed: 0, errors: 0 };
+      if (!repairedFields.includes("stageBreakdown")) {
+        repairedFields.push("stageBreakdown");
+      }
+    }
+  }
+  const traces = copy.traces;
+  const sucRaw = Number.isInteger(copy.successfulRecords) && copy.successfulRecords >= 0 ? copy.successfulRecords : traces.filter((t) => t && t.status === "SUCCESS").length;
+  const failRaw = Number.isInteger(copy.failedRecords) && copy.failedRecords >= 0 ? copy.failedRecords : Math.max(0, traces.length - sucRaw);
+  const totalFixed = traces.length > 0 ? traces.length : sucRaw + failRaw;
+  if (copy.successfulRecords !== sucRaw) {
+    copy.successfulRecords = sucRaw;
+    repairedFields.push("successfulRecords");
+  }
+  if (copy.failedRecords !== failRaw) {
+    copy.failedRecords = failRaw;
+    repairedFields.push("failedRecords");
+  }
+  if (copy.totalRecords !== totalFixed) {
+    copy.totalRecords = totalFixed;
+    repairedFields.push("totalRecords");
+  }
+  return { artifact: copy, repairedFields };
+}
+async function verifyAndRepairPipelineLoop(report, options = {}) {
+  const rubric = options.rubric ?? await loadPipelineRubric(options.rubricPath);
+  validateRubric2(rubric);
+  const maxRounds = Math.min(3, Math.max(1, options.maxRounds ?? rubric.maxRounds ?? 3));
+  let current = JSON.parse(JSON.stringify(report));
+  let evalRes = verifyPipelineTraceReport(current, rubric);
+  const initialScore = evalRes.score;
+  const ledger = [];
+  let roundsExecuted = 0;
+  while (!evalRes.passed && roundsExecuted < maxRounds) {
+    const repaired = repairPipelineTraceReport(current);
+    if (repaired.repairedFields.length === 0) {
+      break;
+    }
+    roundsExecuted += 1;
+    current = repaired.artifact;
+    evalRes = verifyPipelineTraceReport(current, rubric);
+    ledger.push({
+      round: roundsExecuted,
+      score: evalRes.score,
+      passed: evalRes.passed,
+      repairedFields: repaired.repairedFields,
+      nonMechanicalFaults: evalRes.nonMechanicalFaults,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  if (options.ledgerPath && ledger.length > 0) {
+    const fsMod = "node:fs/promises";
+    const pathMod = "node:path";
+    const fs = await import(
+      /* @vite-ignore */
+      fsMod
+    );
+    const path = await import(
+      /* @vite-ignore */
+      pathMod
+    );
+    await fs.mkdir(path.dirname(options.ledgerPath), { recursive: true });
+    await fs.appendFile(options.ledgerPath, ledger.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf-8");
+  }
+  return {
+    initialScore,
+    finalScore: evalRes.score,
+    passed: evalRes.passed,
+    roundsExecuted,
+    finalArtifact: current,
+    nonMechanicalFaults: evalRes.nonMechanicalFaults,
+    humanReport: evalRes.humanReport,
+    ledger
+  };
+}
 export {
   ChannelDataPipelineTraceEngine,
   DEFAULT_RUBRIC,
@@ -1062,11 +1335,15 @@ export {
   TriageSeverity,
   VerifyRepairError,
   evaluateBatchQuality,
+  loadPipelineRubric,
   loadRubric,
   publishIfHealthy,
   repairAuthArtifact,
+  repairPipelineTraceReport,
   validateRubric,
   verifyAndRepairAuthLoop,
-  verifyAuthArtifact
+  verifyAndRepairPipelineLoop,
+  verifyAuthArtifact,
+  verifyPipelineTraceReport
 };
 //# sourceMappingURL=index.mjs.map

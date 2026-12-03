@@ -1,0 +1,42 @@
+{
+  "version": "1.0.0",
+  "passThreshold": 80,
+  "maxRounds": 3,
+  "checks": [
+    {
+      "id": "batch_ids_trimmed",
+      "weight": 15,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "batchId, partnerId, and fileName have no leading or trailing whitespace"
+    },
+    {
+      "id": "record_counts_consistent",
+      "weight": 20,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "totalRecords, successfulRecords, and failedRecords are non-negative integers matching traces"
+    },
+    {
+      "id": "severity_normalized",
+      "weight": 20,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "triageSeverity is canonical uppercase CRITICAL, HIGH, MEDIUM, or LOW"
+    },
+    {
+      "id": "traces_array_present",
+      "weight": 20,
+      "threshold": 1,
+      "kind": "mechanical",
+      "description": "traces array and all 4 PipelineStage stageBreakdown entries are present"
+    },
+    {
+      "id": "identity_and_explanation_present",
+      "weight": 25,
+      "threshold": 1,
+      "kind": "non_mechanical",
+      "description": "batchId, partnerId, and customerExplanation are non-empty human-verifiable strings"
+    }
+  ]
+}

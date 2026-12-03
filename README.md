@@ -345,6 +345,25 @@ console.log(res.initialScore, res.finalScore, res.passed); // 25 100 true
 - Structural token format check validates 3-segment base64url JWT shape; cryptographic signature verification against an IdP JWKS or WebAuthn public key belongs on a trusted backend verifier.
 - File-system `rubricPath` and JSONL `ledgerPath` options use Node's `node:fs/promises` module dynamically; browser runtimes pass an in-memory `rubric` object cleanly.
 
+### Pipeline Trace Verify & Repair (`rubric-pipeline.json`)
+
+`verifyAndRepairPipelineLoop` (`src/pipeline-verify-repair.ts`) extends verification to `PipelineTraceReport` telemetry outputs, repairing mechanical count/whitespace/severity defects up to `3` rounds, logging JSONL ledger lines, and reporting non-mechanical faults untouched.
+
+| Check ID | Weight | Threshold | Kind | Rule |
+|---|---|---|---|---|
+| `batch_ids_trimmed` | `15` | `1` | `mechanical` | `batchId`, `partnerId`, `fileName` trimmed without leading/trailing spaces |
+| `record_counts_consistent` | `20` | `1` | `mechanical` | Non-negative integer counts reconciling with `traces.length` |
+| `severity_normalized` | `20` | `1` | `mechanical` | `triageSeverity` uppercase `CRITICAL` / `HIGH` / `MEDIUM` / `LOW` |
+| `traces_array_present` | `20` | `1` | `mechanical` | `traces` array and all 4 `PipelineStage` breakdown entries present |
+| `identity_and_explanation_present` | `25` | `1` | `non_mechanical` | Non-empty `batchId`, `partnerId`, and `customerExplanation` |
+
+Measured with `node -e "import('./dist/index.mjs').then(async m => { const r = await m.verifyAndRepairPipelineLoop({batchId:' batch-01 ',partnerId:' partner-nz ',fileName:' orders.csv ',totalRecords:-1,successfulRecords:1,failedRecords:0,triageSeverity:' low ',customerExplanation:'Processed 1 valid record cleanly.',traces:[{recordIndex:0,raw:{},status:'SUCCESS'}]}, {rubricPath:'./rubric-pipeline.json'}); console.log({initialScore:r.initialScore,finalScore:r.finalScore,passed:r.passed,roundsExecuted:r.roundsExecuted}); })"`:
+- Before: `initialScore: 25` (`passed: false`).
+- After: `initialScore: 25 -> finalScore: 100 | passed: true | roundsExecuted: 1` (`60/60` tests pass via `npm test`).
+
+#### Limits
+- Empty `batchId`, `partnerId`, or `customerExplanation` are never synthesized and remain listed under `nonMechanicalFaults` and `humanReport`.
+
 ---
 
 ## 📄 License

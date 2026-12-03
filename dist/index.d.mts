@@ -265,4 +265,69 @@ declare function verifyAuthArtifact(artifact: AuthOutputArtifact, rubric?: Rubri
 declare function repairAuthArtifact(artifact: AuthOutputArtifact): RepairResult;
 declare function verifyAndRepairAuthLoop(artifact: AuthOutputArtifact, options?: VerifyLoopOptions): Promise<LoopResult>;
 
-export { type AuthOutputArtifact, type AuthResult, type AuthRubricCheckId, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type CheckEvaluation, DEFAULT_RUBRIC, type DataQualityContract, DataQualityGateError, type DataQualityReport, type DataSubmissionBatch, EventEmitter, type LedgerEntry, type LoopResult, MAX_SESSION_TTL_MS, MeshAuth, type MeshAuthOptions, type NumericBound, type PartnerConfig, PipelineStage, type PipelineTraceReport, type QualityViolation, type QualityViolationCode, type QuarantinedRecord, type RecordProcessingTrace, type RegistrationResponse, type RepairResult, type RubricCheck, type RubricCheckKind, type RubricConfig, type StageMetrics, type StoredCredential, TriageSeverity, type VerifyLoopOptions, VerifyRepairError, type VerifyResult, evaluateBatchQuality, loadRubric, publishIfHealthy, repairAuthArtifact, validateRubric, verifyAndRepairAuthLoop, verifyAuthArtifact };
+type PipelineRubricKind = 'mechanical' | 'non_mechanical';
+type PipelineRubricCheckId = 'batch_ids_trimmed' | 'record_counts_consistent' | 'severity_normalized' | 'traces_array_present' | 'identity_and_explanation_present';
+interface PipelineRubricCheck {
+    id: PipelineRubricCheckId;
+    weight: number;
+    threshold: number;
+    kind: PipelineRubricKind;
+    description: string;
+}
+interface PipelineRubricConfig {
+    version: string;
+    passThreshold: number;
+    maxRounds?: number;
+    checks: PipelineRubricCheck[];
+}
+interface PipelineCheckEvaluation {
+    id: PipelineRubricCheckId;
+    kind: PipelineRubricKind;
+    weight: number;
+    passed: boolean;
+    earned: number;
+    reason?: string;
+}
+interface PipelineVerifyResult {
+    score: number;
+    maxScore: number;
+    threshold: number;
+    passed: boolean;
+    checks: PipelineCheckEvaluation[];
+    nonMechanicalFaults: string[];
+    humanReport: string[];
+}
+interface PipelineRepairResult {
+    artifact: Record<string, unknown>;
+    repairedFields: string[];
+}
+interface PipelineLedgerEntry {
+    round: number;
+    score: number;
+    passed: boolean;
+    repairedFields: string[];
+    nonMechanicalFaults: string[];
+    timestamp: string;
+}
+interface PipelineVerifyLoopOptions {
+    rubric?: PipelineRubricConfig;
+    rubricPath?: string;
+    ledgerPath?: string;
+    maxRounds?: number;
+}
+interface PipelineLoopResult {
+    initialScore: number;
+    finalScore: number;
+    passed: boolean;
+    roundsExecuted: number;
+    finalArtifact: Record<string, unknown>;
+    nonMechanicalFaults: string[];
+    humanReport: string[];
+    ledger: PipelineLedgerEntry[];
+}
+declare function loadPipelineRubric(rubricPath?: string): Promise<PipelineRubricConfig>;
+declare function verifyPipelineTraceReport(report: unknown, rubric?: PipelineRubricConfig): PipelineVerifyResult;
+declare function repairPipelineTraceReport(report: unknown): PipelineRepairResult;
+declare function verifyAndRepairPipelineLoop(report: unknown, options?: PipelineVerifyLoopOptions): Promise<PipelineLoopResult>;
+
+export { type AuthOutputArtifact, type AuthResult, type AuthRubricCheckId, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type CheckEvaluation, DEFAULT_RUBRIC, type DataQualityContract, DataQualityGateError, type DataQualityReport, type DataSubmissionBatch, EventEmitter, type LedgerEntry, type LoopResult, MAX_SESSION_TTL_MS, MeshAuth, type MeshAuthOptions, type NumericBound, type PartnerConfig, type PipelineCheckEvaluation, type PipelineLedgerEntry, type PipelineLoopResult, type PipelineRepairResult, type PipelineRubricCheck, type PipelineRubricCheckId, type PipelineRubricConfig, type PipelineRubricKind, PipelineStage, type PipelineTraceReport, type PipelineVerifyLoopOptions, type PipelineVerifyResult, type QualityViolation, type QualityViolationCode, type QuarantinedRecord, type RecordProcessingTrace, type RegistrationResponse, type RepairResult, type RubricCheck, type RubricCheckKind, type RubricConfig, type StageMetrics, type StoredCredential, TriageSeverity, type VerifyLoopOptions, VerifyRepairError, type VerifyResult, evaluateBatchQuality, loadPipelineRubric, loadRubric, publishIfHealthy, repairAuthArtifact, repairPipelineTraceReport, validateRubric, verifyAndRepairAuthLoop, verifyAndRepairPipelineLoop, verifyAuthArtifact, verifyPipelineTraceReport };
