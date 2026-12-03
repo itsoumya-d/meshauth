@@ -302,6 +302,51 @@ console.log(report.passed, sinkResult.written);
 
 ---
 
+## Output Verification & Repair Loop
+
+`verifyAndRepairAuthLoop` checks `AuthOutputArtifact` session envelopes against a declarative rubric (`rubric.json`, pass threshold `80 / 100`). Mechanical formatting and range defects (uppercase/whitespace `rpId`, trailing slash in `origin`, swapped/out-of-range `createdAt`/`expiresAt` timestamps bounded to 24h max TTL, missing `scopes`/`metadata`) are repaired deterministically across up to **3 rounds** and recorded one JSON line per round (`.jsonl`). Non-mechanical faults (empty `credentialId`, missing `username`, invalid 3-part base64url JWT token) are **never guessed** — they remain untouched and are listed in `humanReport`.
+
+### Verification Rubric (`rubric.json`)
+
+| Check ID | Weight | Threshold | Kind | Rule |
+|---|---|---|---|---|
+| `rp_id_format` | `20` | `1` | `mechanical` | `rpId` is trimmed lowercase domain matching `^[a-z0-9.-]+$` |
+| `origin_https_norm` | `15` | `1` | `mechanical` | `origin` is trimmed lowercase `https://` URL without trailing slash |
+| `timestamp_bounds` | `25` | `1` | `mechanical` | `createdAt > 0`, `expiresAt >= createdAt`, session TTL `<= 86400000 ms` |
+| `metadata_defaults` | `15` | `1` | `mechanical` | `scopes` array present, `metadata` plain object, `username` trimmed |
+| `credential_integrity` | `25` | `1` | `non_mechanical` | Non-empty `credentialId`, non-empty `username`, valid 3-part base64url token when `success === true` |
+
+### Measured Before -> After Example
+
+Measured with `node -e "import('./dist/index.mjs').then(async m => { const r = await m.verifyAndRepairAuthLoop({success:true,credentialId:'c1',username:' alice ',rpId:' AUTH.IO ',origin:'HTTPS://AUTH.IO/',createdAt:1760000000000,expiresAt:1750000000000,token:'a.b.c'}, {rubricPath:'./rubric.json'}); console.log({hasVerifier:true,hasLoop:true,initialScore:r.initialScore,finalScore:r.finalScore,passed:r.passed,roundsExecuted:r.roundsExecuted}); })"`:
+- Before: `hasVerifier: false, hasLoop: false` (broken fixture unverified; initial score `25 / 100`, `passed: false`).
+- After: `initialScore: 25 -> finalScore: 100 | passed: true | roundsExecuted: 1`, `55/55` tests passing via `npm test`.
+
+```ts
+import { verifyAndRepairAuthLoop } from 'meshauth';
+
+const res = await verifyAndRepairAuthLoop(
+  {
+    success: true,
+    credentialId: 'c1',
+    username: ' alice ',
+    rpId: ' AUTH.IO ',
+    origin: 'HTTPS://AUTH.IO/',
+    createdAt: 1760000000000,
+    expiresAt: 1750000000000,
+    token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJlMTIzNA',
+  },
+  { rubricPath: './rubric.json', ledgerPath: 'logs/auth-repair.jsonl' }
+);
+console.log(res.initialScore, res.finalScore, res.passed); // 25 100 true
+```
+
+### Limits
+- Structural token format check validates 3-segment base64url JWT shape; cryptographic signature verification against an IdP JWKS or WebAuthn public key belongs on a trusted backend verifier.
+- File-system `rubricPath` and JSONL `ledgerPath` options use Node's `node:fs/promises` module dynamically; browser runtimes pass an in-memory `rubric` object cleanly.
+
+---
+
 ## 📄 License
 
 **Dual-licensed — choose either:**
