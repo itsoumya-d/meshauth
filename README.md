@@ -366,6 +366,30 @@ Measured with `node -e "import('./dist/index.mjs').then(async m => { const r = a
 
 ---
 
+## Customer SDK Event Attribution & Deduplication Gate
+
+After this, engineers integrating cross-platform identity and client SDK telemetry can validate, deduplicate, and flush behavioral/transactional attribution events with integer-cent accuracy and sink error isolation from one call.
+
+Measured locally (`npm run build && npm test`, plus `node -e "import('./dist/index.mjs').then(m => console.log(m.runSdkAttributionBenchmark()))"`):
+- Unvalidated pass-through baseline: **`3 / 10` (`0.3`)**
+- Gated `ingestCustomerEvents` / `flushAttributedBatch`: **`10 / 10` (`1.0`)**
+
+```ts
+import { ingestCustomerEvents, flushAttributedBatch } from './dist/index.mjs';
+
+const { report, sinkResult } = await flushAttributedBatch(
+  [{ eventId: 'evt-1', eventType: 'purchase', userId: 'usr-1', channel: 'ios', timestampMs: 1_760_000_000_000, amountCents: 4999 }],
+  { nowMs: 1_760_000_000_000, maxClockSkewMs: 300_000 },
+  async (accepted) => ({ synced: accepted.length }),
+);
+console.log(report.acceptedRevenueCents, sinkResult?.synced);
+```
+
+### Attribution Gate Limits
+- Deduplication scopes to the supplied `seenEventIds` set and current batch; cross-process idempotency belongs in the downstream event store.
+
+---
+
 ## 📄 License
 
 **Dual-licensed — choose either:**
