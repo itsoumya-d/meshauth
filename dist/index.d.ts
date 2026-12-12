@@ -330,4 +330,59 @@ declare function verifyPipelineTraceReport(report: unknown, rubric?: PipelineRub
 declare function repairPipelineTraceReport(report: unknown): PipelineRepairResult;
 declare function verifyAndRepairPipelineLoop(report: unknown, options?: PipelineVerifyLoopOptions): Promise<PipelineLoopResult>;
 
-export { type AuthOutputArtifact, type AuthResult, type AuthRubricCheckId, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type CheckEvaluation, DEFAULT_RUBRIC, type DataQualityContract, DataQualityGateError, type DataQualityReport, type DataSubmissionBatch, EventEmitter, type LedgerEntry, type LoopResult, MAX_SESSION_TTL_MS, MeshAuth, type MeshAuthOptions, type NumericBound, type PartnerConfig, type PipelineCheckEvaluation, type PipelineLedgerEntry, type PipelineLoopResult, type PipelineRepairResult, type PipelineRubricCheck, type PipelineRubricCheckId, type PipelineRubricConfig, type PipelineRubricKind, PipelineStage, type PipelineTraceReport, type PipelineVerifyLoopOptions, type PipelineVerifyResult, type QualityViolation, type QualityViolationCode, type QuarantinedRecord, type RecordProcessingTrace, type RegistrationResponse, type RepairResult, type RubricCheck, type RubricCheckKind, type RubricConfig, type StageMetrics, type StoredCredential, TriageSeverity, type VerifyLoopOptions, VerifyRepairError, type VerifyResult, evaluateBatchQuality, loadPipelineRubric, loadRubric, publishIfHealthy, repairAuthArtifact, repairPipelineTraceReport, validateRubric, verifyAndRepairAuthLoop, verifyAndRepairPipelineLoop, verifyAuthArtifact, verifyPipelineTraceReport };
+declare class SdkEventAttributionError extends Error {
+    constructor(message: string);
+}
+interface TelemetryEventInput {
+    eventId: string;
+    eventType: string;
+    anonymousId?: string;
+    userId?: string;
+    channel: string;
+    timestampMs: number;
+    amountCents?: number;
+    properties?: Record<string, unknown>;
+}
+interface AttributionConfig {
+    nowMs: number;
+    maxClockSkewMs?: number;
+    allowedChannels?: readonly string[];
+    seenEventIds?: Set<string>;
+}
+interface AttributedEventRecord {
+    eventId: string;
+    eventType: string;
+    identityKey: string;
+    anonymousId?: string;
+    userId?: string;
+    channel: string;
+    timestampMs: number;
+    amountCents: number;
+}
+interface RejectedEventRecord {
+    index: number;
+    eventId: string;
+    reason: string;
+}
+interface IngestionReport {
+    totalReceived: number;
+    accepted: AttributedEventRecord[];
+    duplicateCount: number;
+    rejected: RejectedEventRecord[];
+    acceptedRevenueCents: number;
+}
+interface AttributionBenchmarkResult {
+    totalCases: number;
+    baselineMatched: number;
+    gatedMatched: number;
+    baselineAccuracy: number;
+    gatedAccuracy: number;
+}
+declare function ingestCustomerEvents(events: readonly TelemetryEventInput[], config: AttributionConfig): IngestionReport;
+declare function flushAttributedBatch<T>(events: readonly TelemetryEventInput[], config: AttributionConfig, sinkFn: (accepted: AttributedEventRecord[]) => Promise<T>): Promise<{
+    report: IngestionReport;
+    sinkResult: T | null;
+}>;
+declare function runSdkAttributionBenchmark(): AttributionBenchmarkResult;
+
+export { type AttributedEventRecord, type AttributionBenchmarkResult, type AttributionConfig, type AuthOutputArtifact, type AuthResult, type AuthRubricCheckId, type AuthenticationResponse, ChannelDataPipelineTraceEngine, type CheckEvaluation, DEFAULT_RUBRIC, type DataQualityContract, DataQualityGateError, type DataQualityReport, type DataSubmissionBatch, EventEmitter, type IngestionReport, type LedgerEntry, type LoopResult, MAX_SESSION_TTL_MS, MeshAuth, type MeshAuthOptions, type NumericBound, type PartnerConfig, type PipelineCheckEvaluation, type PipelineLedgerEntry, type PipelineLoopResult, type PipelineRepairResult, type PipelineRubricCheck, type PipelineRubricCheckId, type PipelineRubricConfig, type PipelineRubricKind, PipelineStage, type PipelineTraceReport, type PipelineVerifyLoopOptions, type PipelineVerifyResult, type QualityViolation, type QualityViolationCode, type QuarantinedRecord, type RecordProcessingTrace, type RegistrationResponse, type RejectedEventRecord, type RepairResult, type RubricCheck, type RubricCheckKind, type RubricConfig, SdkEventAttributionError, type StageMetrics, type StoredCredential, type TelemetryEventInput, TriageSeverity, type VerifyLoopOptions, VerifyRepairError, type VerifyResult, evaluateBatchQuality, flushAttributedBatch, ingestCustomerEvents, loadPipelineRubric, loadRubric, publishIfHealthy, repairAuthArtifact, repairPipelineTraceReport, runSdkAttributionBenchmark, validateRubric, verifyAndRepairAuthLoop, verifyAndRepairPipelineLoop, verifyAuthArtifact, verifyPipelineTraceReport };
