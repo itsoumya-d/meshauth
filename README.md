@@ -390,6 +390,19 @@ console.log(report.acceptedRevenueCents, sinkResult?.synced);
 
 ---
 
+## Benchmarks
+
+Run `npm run bench` (or `node bench/run.mjs --write results/2026-12-21.md`). Full output: [`results/2026-12-21.md`](results/2026-12-21.md) (Node v22.23.1, darwin arm64).
+
+| Benchmark | Workload | p50 (ms) | p95 (ms) | Throughput (ops/s) | Outcome |
+| --- | --- | ---: | ---: | ---: | --- |
+| MeshAuth.isSupported + EventEmitter.emit | 5,000 calls | 0.000 | 0.000 | 733,743 | 5000/5000 delivered |
+| verifyAuthArtifact (DEFAULT_RUBRIC) | 1,000 artifacts | 0.001 | 0.002 | 284,927 | 1000/1000 passed (score 100) |
+| verifyAndRepairAuthLoop (broken fixture) | 200 loops | 0.116 | 0.256 | 5,236 | 200/200 repaired (25 -> 100) |
+| evaluateBatchQuality (100 records/batch) | 100 batches | 0.086 | 0.134 | 1,273,743 | 100/100 batches passed (records/s) |
+
+---
+
 ## 📄 License
 
 **Dual-licensed — choose either:**
