@@ -417,3 +417,12 @@ Run `npm run bench` (or `node bench/run.mjs --write results/2026-12-21.md`). Ful
 
 Contributions are accepted under AGPL-3.0-or-later. Full terms: [LICENSING.md](LICENSING.md).
 
+## Native core (Rust)
+
+`rust/validate_rubric` is the Rust version of `validateRubric` in `src/verify-repair.ts`. It validates rubric pass thresholds and positive check weights summing to 100 with typed errors and checked `i64` arithmetic.
+
+Why native: It runs without a Node or Python runtime, forbids `unsafe` code, and turns weight-sum overflow into a typed error instead of panicking or wrapping.
+
+Run its tests: `cd rust && cargo test --all`
+
+Parity: the Rust code and the original give the same answer on all 12 cases of `fixtures/validate_rubric.json`, which `scripts/native_fixtures.mjs` writes by running the original.

@@ -1,0 +1,331 @@
+{
+  "unit": "validate_rubric",
+  "source": "src/verify-repair.ts:validateRubric",
+  "cases": [
+    {
+      "name": "single_check_pass",
+      "args": [
+        {
+          "passThreshold": 80,
+          "checks": [
+            {
+              "id": "a",
+              "weight": 100
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "passThreshold": 80,
+        "checks": [
+          {
+            "id": "a",
+            "weight": 100
+          }
+        ]
+      }
+    },
+    {
+      "name": "two_equal_checks",
+      "args": [
+        {
+          "passThreshold": 75,
+          "checks": [
+            {
+              "id": "a",
+              "weight": 50
+            },
+            {
+              "id": "b",
+              "weight": 50
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "passThreshold": 75,
+        "checks": [
+          {
+            "id": "a",
+            "weight": 50
+          },
+          {
+            "id": "b",
+            "weight": 50
+          }
+        ]
+      }
+    },
+    {
+      "name": "three_weighted_checks",
+      "args": [
+        {
+          "passThreshold": 85,
+          "checks": [
+            {
+              "id": "a",
+              "weight": 20
+            },
+            {
+              "id": "b",
+              "weight": 30
+            },
+            {
+              "id": "c",
+              "weight": 50
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "passThreshold": 85,
+        "checks": [
+          {
+            "id": "a",
+            "weight": 20
+          },
+          {
+            "id": "b",
+            "weight": 30
+          },
+          {
+            "id": "c",
+            "weight": 50
+          }
+        ]
+      }
+    },
+    {
+      "name": "four_checks_custom_fields",
+      "args": [
+        {
+          "version": "1.0",
+          "passThreshold": 90,
+          "checks": [
+            {
+              "id": "rp",
+              "weight": 25
+            },
+            {
+              "id": "ts",
+              "weight": 25
+            },
+            {
+              "id": "meta",
+              "weight": 25
+            },
+            {
+              "id": "cred",
+              "weight": 25
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "version": "1.0",
+        "passThreshold": 90,
+        "checks": [
+          {
+            "id": "rp",
+            "weight": 25
+          },
+          {
+            "id": "ts",
+            "weight": 25
+          },
+          {
+            "id": "meta",
+            "weight": 25
+          },
+          {
+            "id": "cred",
+            "weight": 25
+          }
+        ]
+      }
+    },
+    {
+      "name": "five_checks_uneven",
+      "args": [
+        {
+          "passThreshold": 60,
+          "checks": [
+            {
+              "id": "c1",
+              "weight": 10
+            },
+            {
+              "id": "c2",
+              "weight": 15
+            },
+            {
+              "id": "c3",
+              "weight": 20
+            },
+            {
+              "id": "c4",
+              "weight": 25
+            },
+            {
+              "id": "c5",
+              "weight": 30
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "passThreshold": 60,
+        "checks": [
+          {
+            "id": "c1",
+            "weight": 10
+          },
+          {
+            "id": "c2",
+            "weight": 15
+          },
+          {
+            "id": "c3",
+            "weight": 20
+          },
+          {
+            "id": "c4",
+            "weight": 25
+          },
+          {
+            "id": "c5",
+            "weight": 30
+          }
+        ]
+      }
+    },
+    {
+      "name": "unicode_check_id",
+      "args": [
+        {
+          "passThreshold": 50,
+          "checks": [
+            {
+              "id": "prüfung_é",
+              "weight": 40
+            },
+            {
+              "id": "検証_1",
+              "weight": 60
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "passThreshold": 50,
+        "checks": [
+          {
+            "id": "prüfung_é",
+            "weight": 40
+          },
+          {
+            "id": "検証_1",
+            "weight": 60
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty_checks",
+      "args": [
+        {
+          "passThreshold": 80,
+          "checks": []
+        }
+      ],
+      "error": "VerifyRepairError"
+    },
+    {
+      "name": "zero_threshold",
+      "args": [
+        {
+          "passThreshold": 0,
+          "checks": [
+            {
+              "id": "a",
+              "weight": 100
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "passThreshold": 0,
+        "checks": [
+          {
+            "id": "a",
+            "weight": 100
+          }
+        ]
+      }
+    },
+    {
+      "name": "limit_threshold_100",
+      "args": [
+        {
+          "passThreshold": 100,
+          "checks": [
+            {
+              "id": "a",
+              "weight": 100
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "passThreshold": 100,
+        "checks": [
+          {
+            "id": "a",
+            "weight": 100
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative_threshold",
+      "args": [
+        {
+          "passThreshold": -1,
+          "checks": [
+            {
+              "id": "a",
+              "weight": 100
+            }
+          ]
+        }
+      ],
+      "error": "VerifyRepairError"
+    },
+    {
+      "name": "invalid_weight_sum",
+      "args": [
+        {
+          "passThreshold": 80,
+          "checks": [
+            {
+              "id": "a",
+              "weight": 40
+            },
+            {
+              "id": "b",
+              "weight": 40
+            }
+          ]
+        }
+      ],
+      "error": "VerifyRepairError"
+    },
+    {
+      "name": "invalid_non_object",
+      "args": [
+        "not-an-object"
+      ],
+      "error": "VerifyRepairError"
+    }
+  ]
+}
