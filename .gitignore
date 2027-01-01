@@ -2,3 +2,4 @@ node_modules/
 dist/*.map
 server/meshauth-server
 server/meshauth.db
+target/
